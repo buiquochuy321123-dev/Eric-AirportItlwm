@@ -3626,6 +3626,8 @@ done:
     }
     
     XYLogE("loaded PNVM version %08x\n", sha1);
+    sc->sc_pcitag->setProperty("AirportItlwm-PNVMVersion", sha1, 32);
+    sc->sc_pcitag->setProperty("AirportItlwm-PNVMSize", size, 32);
     
     prph_sc_ctrl = &((struct iwx_prph_scratch *)sc->prph_scratch_dma.vaddr)->ctrl_cfg;
     
@@ -3685,30 +3687,68 @@ iwx_read_pnvm(struct iwx_softc *sc)
     }
     if (fw->pnvm_rawdata != NULL)
         iwx_pnvm_free(fw);
-    strlcpy(fwname_copy, sc->sc_fwname, sizeof(fwname_copy));
-    find = strrchr(sc->sc_fwname, '-');
-    if (!find)
-        goto out;
-    if (find - sc->sc_fwname - 1 <= 0)
-        goto out;
-    fwname_copy[find - sc->sc_fwname] = '\0';
-    
-    snprintf(pnvm_name, sizeof(pnvm_name), "%s.pnvm", fwname_copy);
-    if (sc->sc_be.family != IwxBE::None) {
-        if (!sc->sc_be.pnvm[0]) {
-            sc->sc_pcitag->setProperty("AirportItlwm-PNVMName", "none");
-            goto out;
+    uint8_t *embedded_data = NULL;
+    size_t embedded_len = 0;
+    if (sc->sc_device_family >= IWX_DEVICE_FAMILY_BZ &&
+        fw->fw_rawdata != NULL &&
+        fw->fw_rawsize > sizeof(struct iwx_tlv_ucode_header)) {
+        struct iwx_tlv_ucode_header *uhdr =
+            (struct iwx_tlv_ucode_header *)fw->fw_rawdata;
+        uint8_t *scan = uhdr->data;
+        size_t rem = fw->fw_rawsize - sizeof(*uhdr);
+        while (rem >= sizeof(struct iwx_ucode_tlv)) {
+            struct iwx_ucode_tlv ftlv;
+            memcpy(&ftlv, scan, sizeof(ftlv));
+            size_t flen = le32toh(ftlv.length);
+            uint32_t ftype = le32toh(ftlv.type);
+            rem -= sizeof(ftlv);
+            scan += sizeof(ftlv);
+            if (rem < flen)
+                break;
+            if (ftype == 74) {
+                embedded_data = scan;
+                embedded_len = flen;
+                break;
+            }
+            if (roundup(flen, 4) > rem)
+                break;
+            rem -= roundup(flen, 4);
+            scan += roundup(flen, 4);
         }
-        strlcpy(pnvm_name, sc->sc_be.pnvm, sizeof(pnvm_name));
     }
-    sc->sc_pcitag->setProperty("AirportItlwm-PNVMName", pnvm_name);
-    
-    err = loadFirmwareImage(pnvm_name, fw->pnvm_rawdata, fw->pnvm_rawsize);
-    if (err)
-        return err;
 
-    data = (uint8_t *)fw->pnvm_rawdata;
-    len = fw->pnvm_rawsize;
+    if (embedded_data != NULL && embedded_len > 0) {
+        sc->sc_pcitag->setProperty("AirportItlwm-PNVMSource", "embedded-tlv74");
+        sc->sc_pcitag->setProperty("AirportItlwm-PNVMName", "embedded-tlv74");
+        data = embedded_data;
+        len = embedded_len;
+    } else {
+        sc->sc_pcitag->setProperty("AirportItlwm-PNVMSource", "external");
+        strlcpy(fwname_copy, sc->sc_fwname, sizeof(fwname_copy));
+        find = strrchr(sc->sc_fwname, '-');
+        if (!find)
+            goto out;
+        if (find - sc->sc_fwname - 1 <= 0)
+            goto out;
+        fwname_copy[find - sc->sc_fwname] = '\0';
+
+        snprintf(pnvm_name, sizeof(pnvm_name), "%s.pnvm", fwname_copy);
+        if (sc->sc_be.family != IwxBE::None) {
+            if (!sc->sc_be.pnvm[0]) {
+                sc->sc_pcitag->setProperty("AirportItlwm-PNVMName", "none");
+                goto out;
+            }
+            strlcpy(pnvm_name, sc->sc_be.pnvm, sizeof(pnvm_name));
+        }
+        sc->sc_pcitag->setProperty("AirportItlwm-PNVMName", pnvm_name);
+
+        err = loadFirmwareImage(pnvm_name, fw->pnvm_rawdata, fw->pnvm_rawsize);
+        if (err)
+            return err;
+
+        data = (uint8_t *)fw->pnvm_rawdata;
+        len = fw->pnvm_rawsize;
+    }
     
     while (len >= sizeof(*tlv)) {
         uint32_t tlv_len, tlv_type;
@@ -3777,11 +3817,16 @@ iwx_load_pnvm(struct iwx_softc *sc)
         sc->sc_pcitag->setProperty("AirportItlwm-PNVMName", "none");
         return 0;
     }
+    char sku_buf[48];
+    snprintf(sku_buf, sizeof(sku_buf), "0x%x:0x%x:0x%x",
+        sc->sku_id[0], sc->sku_id[1], sc->sku_id[2]);
+    sc->sc_pcitag->setProperty("AirportItlwm-SkuId", sku_buf);
     /* if the SKU_ID is empty, there's nothing to do */
     if (!sc->sku_id[0] && !sc->sku_id[1] && !sc->sku_id[2])
         return 0;
     
     int read_err = iwx_read_pnvm(sc);
+    sc->sc_pcitag->setProperty("AirportItlwm-PNVMReadError", (uint32_t)read_err, 32);
     if (read_err) {
         sc->sc_pcitag->setProperty("AirportItlwm-PNVMReadError", read_err, 32);
         XYLogE("%s: PNVM image unavailable (error %d), notifying firmware\n",
@@ -3798,6 +3843,7 @@ iwx_load_pnvm(struct iwx_softc *sc)
         return EBUSY;
     
     err = iwx_wait_notification(sc, &sc->sc_init_complete, IWX_PNVM_COMPLETE, 2000);
+    sc->sc_pcitag->setProperty("AirportItlwm-PNVMStatus", sc->sc_pnvm_status, 32);
     if (err == ENXIO)
         return err;
     
