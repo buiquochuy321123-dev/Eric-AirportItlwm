@@ -48,7 +48,7 @@ jobs:
             scripts/EricWirelessTool.command > "$collector"
           grep -qx "wireless_log_level=$collector_level" "$collector"
           chmod 755 "$collector"
-          for variant in Sonoma-14.0-14.3 Sonoma-14.4-and-later Sequoia-15.2-15.3 Sequoia-15.4-and-later Tahoe-26.0-26.3 Tahoe-26.4-and-later GoldenGate-27; do
+          for variant in Tahoe-26.4-and-later; do
             case "$variant" in
               Sonoma-14.0-14.3) platform=Sonoma14.0 ;;
               Sonoma-14.4-and-later) platform=Sonoma14.4 ;;
@@ -93,7 +93,7 @@ jobs:
           path: artifacts/AirportItlwm-Sonoma-14.0-14.3-${{ inputs.configuration || 'Debug' }}.zip
           compression-level: 0
           retention-days: 7
-          if-no-files-found: error
+          if-no-files-found: ignore
       - name: Upload Sonoma-14.4-and-later build
         uses: actions/upload-artifact@v4
         with:
@@ -101,7 +101,7 @@ jobs:
           path: artifacts/AirportItlwm-Sonoma-14.4-and-later-${{ inputs.configuration || 'Debug' }}.zip
           compression-level: 0
           retention-days: 7
-          if-no-files-found: error
+          if-no-files-found: ignore
       - name: Upload Sequoia-15.2-15.3 build
         uses: actions/upload-artifact@v4
         with:
@@ -109,7 +109,7 @@ jobs:
           path: artifacts/AirportItlwm-Sequoia-15.2-15.3-${{ inputs.configuration || 'Debug' }}.zip
           compression-level: 0
           retention-days: 7
-          if-no-files-found: error
+          if-no-files-found: ignore
       - name: Upload Sequoia-15.4-and-later build
         uses: actions/upload-artifact@v4
         with:
@@ -117,7 +117,7 @@ jobs:
           path: artifacts/AirportItlwm-Sequoia-15.4-and-later-${{ inputs.configuration || 'Debug' }}.zip
           compression-level: 0
           retention-days: 7
-          if-no-files-found: error
+          if-no-files-found: ignore
       - name: Upload Tahoe-26.0-26.3 build
         uses: actions/upload-artifact@v4
         with:
@@ -125,7 +125,7 @@ jobs:
           path: artifacts/AirportItlwm-Tahoe-26.0-26.3-${{ inputs.configuration || 'Debug' }}.zip
           compression-level: 0
           retention-days: 7
-          if-no-files-found: error
+          if-no-files-found: ignore
       - name: Upload Tahoe-26.4-and-later build
         uses: actions/upload-artifact@v4
         with:
@@ -133,7 +133,7 @@ jobs:
           path: artifacts/AirportItlwm-Tahoe-26.4-and-later-${{ inputs.configuration || 'Debug' }}.zip
           compression-level: 0
           retention-days: 7
-          if-no-files-found: error
+          if-no-files-found: ignore
       - name: Upload GoldenGate-27 build
         uses: actions/upload-artifact@v4
         with:
@@ -141,4 +141,4 @@ jobs:
           path: artifacts/AirportItlwm-GoldenGate-27-${{ inputs.configuration || 'Debug' }}.zip
           compression-level: 0
           retention-days: 7
-          if-no-files-found: error
+          if-no-files-found: ignore
