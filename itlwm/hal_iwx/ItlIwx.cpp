@@ -7436,7 +7436,7 @@ iwx_send_phy_cfg_cmd(struct iwx_softc *sc)
     phy_cfg_cmd.calib_control.flow_trigger =
     sc->sc_default_calib[IWX_UCODE_TYPE_REGULAR].flow_trigger;
     
-    return iwx_send_cmd_pdu(sc, IWX_PHY_CONFIGURATION_CMD, 0,
+    return iwx_send_cmd_pdu(sc, IWX_PHY_CONFIGURATION_CMD, IWX_CMD_SEND_IN_RFKILL,
                             iwx_fw_cmd_ver_at_least(sc, IWX_LONG_GROUP,
                                 IWX_PHY_CONFIGURATION_CMD, 3) ?
                             sizeof(struct iwx_phy_cfg_cmd_v3) :
@@ -7507,7 +7507,11 @@ iwx_run_init_mvm_ucode(struct iwx_softc *sc, int readnvm)
         return err;
     }
     
-    if (sc->sc_tx_with_siso_diversity)
+    const bool core_mld_init = sc->sc_be.family != IwxBE::None &&
+        sc->sc_be.selected_api >= 100;
+    if (core_mld_init)
+        init_cfg.init_flags = htole32(IWX_INIT_PHY);
+    else if (sc->sc_tx_with_siso_diversity)
         init_cfg.init_flags |= htole32(IWX_INIT_PHY);
 
     sc->sc_use_mld_api = sc->sc_device_family >= IWX_DEVICE_FAMILY_BZ &&
@@ -7556,22 +7560,37 @@ iwx_run_init_mvm_ucode(struct iwx_softc *sc, int readnvm)
     if (err)
         return err;
 
-    sc->sc_pcitag->setProperty("AirportItlwm-StartupStage", "nvm-access-complete");
-    err = iwx_send_cmd_pdu(sc, IWX_WIDE_ID(IWX_REGULATORY_AND_NVM_GROUP,
-                                           IWX_NVM_ACCESS_COMPLETE), IWX_CMD_SEND_IN_RFKILL, sizeof(nvm_complete), &nvm_complete);
-    if (err)
-        return err;
-
-    /*
-     * Devices with SISO diversity (AX101) set IWX_INIT_PHY above and the
-     * firmware waits for PHY_CONFIGURATION_CMD before INIT_COMPLETE.
-     */
-    if (sc->sc_tx_with_siso_diversity) {
+    if (core_mld_init) {
+        /*
+         * Match Linux iwlmld (iwl_mld_run_fw_init_sequence): core c10x firmware
+         * expects INIT_PHY + PHY_CONFIGURATION_CMD before INIT_COMPLETE_NOTIF,
+         * and asserts (last_hcmd=0x00010c00) if sent NVM_ACCESS_COMPLETE.
+         */
+        sc->sc_pcitag->setProperty("AirportItlwm-StartupStage", "phy-config");
         err = iwx_send_phy_cfg_cmd(sc);
         if (err) {
-            XYLogE("%s: could not send init phy config (error %d)\n",
+            XYLogE("%s: could not send MLD core init phy config (error %d)\n",
                   DEVNAME(sc), err);
             return err;
+        }
+    } else {
+        sc->sc_pcitag->setProperty("AirportItlwm-StartupStage", "nvm-access-complete");
+        err = iwx_send_cmd_pdu(sc, IWX_WIDE_ID(IWX_REGULATORY_AND_NVM_GROUP,
+                                               IWX_NVM_ACCESS_COMPLETE), IWX_CMD_SEND_IN_RFKILL, sizeof(nvm_complete), &nvm_complete);
+        if (err)
+            return err;
+
+        /*
+         * Devices with SISO diversity (AX101) set IWX_INIT_PHY above and the
+         * firmware waits for PHY_CONFIGURATION_CMD before INIT_COMPLETE.
+         */
+        if (sc->sc_tx_with_siso_diversity) {
+            err = iwx_send_phy_cfg_cmd(sc);
+            if (err) {
+                XYLogE("%s: could not send init phy config (error %d)\n",
+                      DEVNAME(sc), err);
+                return err;
+            }
         }
     }
 
